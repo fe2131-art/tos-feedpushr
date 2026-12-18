@@ -1,0 +1,84 @@
+# ============================================================
+# Feedpushr 3.4.1 (#884, wave108 coordinator)
+# - Upstream image ncarlier/feedpushr:3.4.1 (Hub tag API,
+#   re-measured 2026-12-19 by Worker A: amd64 109,657,430 B
+#   sha256:82b30125fa41..., arm64 108,056,712 B
+#   sha256:5a4f3dfdd8d6..., manifest sha256:58c981c5061a...;
+#   DRIFT none vs scout. latest == 3.4.1, no newer tag).
+#   GPL-3.0 (LICENSE raw at tag v3.4.1, 35,148 B, saved as
+#   upstream-LICENSE.txt). Repo not archived (gh api:
+#   archived false, pushed_at 2026-02-04; master HEAD
+#   2025-05-02 — the pool's "active until 2026-02-04" is the
+#   repo push date, not a release).
+# - Single container, one published port: the feed aggregator
+#   web UI (8080 inside the container) at
+#   http://<NAS>:19499/ (the UI itself lives at /ui).
+#   Single Go binary + embedded BoltDB, no external DB.
+# - Data layout (Worker A, tag v3.4.1 source):
+#   FP_DB defaults to boltdb://data.db, i.e. a file named
+#   data.db relative to WORKDIR /usr/local/share/feedpushr,
+#   which is NOT a volume and is root-owned in the image.
+#   This package therefore sets FP_DB explicitly to
+#   boltdb:///appdata/data.db and binds ONE path:
+#   /Volume1/DockerAppData/__APP_ID__:/appdata. The search
+#   index derives from the DB path (/appdata/data.idx).
+#   bolt.Open does not create the parent dir, but the bind
+#   provides /appdata, so startup is fine. The boot check
+#   proves data.db + data.idx appear under /appdata.
+# - Auth (Worker A, pkg/server/server.go:134-141): the
+#   packaged default is unauthenticated. FP_AUTHN defaults
+#   to ".htpasswd" (WORKDIR-relative); when the file is
+#   absent the server logs "unable to load authenticator"
+#   and continues with NO auth middleware. Basic auth
+#   (htpasswd file) or OIDC can restrict access, but this
+#   package cannot ship a generated .htpasswd: the image
+#   is distroless (no shell, no htpasswd tool), the
+#   package format carries no data files, and the TOS
+#   appdata volume starts empty, so there is no channel to
+#   place a generated credential at install time. The
+#   packaged default is therefore unauthenticated with
+#   LAN-only disclosure (same shape as rackpeek #883).
+#   FP_AUTHN=none is set explicitly to document that.
+# - Non-root: distroless base gcr.io/distroless/base-debian12,
+#   USER unspecified (config blob User '0'), ENTRYPOINT
+#   ["feedpushr"], no entrypoint script, so the stock
+#   entrypoint runs as-is under user: "1000:1000". The
+#   binary only writes the DB/index under /appdata.
+#   No wrapper, no bypass.
+# - Healthcheck: NONE. The distroless image ships no shell,
+#   wget, curl or other probe tool, and the binary has no
+#   probe mode, so no in-container healthcheck can exist.
+#   healthcheck_exemption is declared in the AppSpec; the
+#   live boot check (GET /v2/healthz -> 200, GET / -> 302
+#   to /ui/) is the service-start evidence.
+# - Telemetry: none (full-tree grep by Worker A). Sentry
+#   code exists but FP_SENTRY_DSN defaults to empty (off).
+#   External traffic is only the feeds the operator
+#   subscribes to, Explore search to rsssearchhub.com, and
+#   operator-configured outputs (HTTP/SMTP/Readflow/WebSub).
+# - No secrets are set in environment on purpose: no
+#   password, no token, no webhook URL. TZ + FP_DB +
+#   FP_AUTHN=none only.
+# - No docker.sock is mounted.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: ncarlier/feedpushr:3.4.1
+    container_name: __APP_ID__
+    restart: unless-stopped
+    environment:
+      - TZ=Etc/UTC
+      - FP_DB=boltdb:///appdata/data.db
+      - FP_AUTHN=none
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__:/appdata
+    ports:
+      - "19499:8080"
+    user: "1000:1000"
+
+x-app-meta:
+  web:
+    port: 19499
+    protocol: http
